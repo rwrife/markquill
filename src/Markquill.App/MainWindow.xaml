@@ -1,0 +1,54 @@
+<Window x:Class="Markquill.App.MainWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+        xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+        xmlns:avalonedit="http://icsharpcode.net/sharpdevelop/avalonedit"
+        mc:Ignorable="d"
+        Title="markquill"
+        Width="1100"
+        Height="760"
+        MinWidth="700"
+        MinHeight="500"
+        Closing="MainWindow_Closing">
+
+    <Window.CommandBindings>
+        <CommandBinding Command="New" Executed="NewCommand_Executed" />
+        <CommandBinding Command="Open" Executed="OpenCommand_Executed" />
+        <CommandBinding Command="Save" Executed="SaveCommand_Executed" />
+        <CommandBinding Command="SaveAs" Executed="SaveAsCommand_Executed" />
+    </Window.CommandBindings>
+
+    <Window.InputBindings>
+        <KeyBinding Modifiers="Control" Key="N" Command="New" />
+        <KeyBinding Modifiers="Control" Key="O" Command="Open" />
+        <KeyBinding Modifiers="Control" Key="S" Command="Save" />
+        <KeyBinding Modifiers="Control+Shift" Key="S" Command="SaveAs" />
+    </Window.InputBindings>
+
+    <DockPanel>
+        <Menu DockPanel.Dock="Top">
+            <MenuItem Header="_File">
+                <MenuItem Header="_New" Command="New" InputGestureText="Ctrl+N" />
+                <MenuItem Header="_Open..." Command="Open" InputGestureText="Ctrl+O" />
+                <Separator />
+                <MenuItem Header="_Save" Command="Save" InputGestureText="Ctrl+S" />
+                <MenuItem Header="Save _As..." Command="SaveAs" InputGestureText="Ctrl+Shift+S" />
+                <Separator />
+                <MenuItem x:Name="RecentFilesMenuItem" Header="Recent _Files" />
+                <Separator />
+                <MenuItem Header="E_xit" Click="ExitMenuItem_Click" />
+            </MenuItem>
+        </Menu>
+
+        <StatusBar DockPanel.Dock="Bottom">
+            <TextBlock x:Name="StatusTextBlock" Text="Ready" />
+        </StatusBar>
+
+        <avalonedit:TextEditor x:Name="Editor"
+                               FontFamily="Consolas"
+                               FontSize="14"
+                               ShowLineNumbers="True"
+                               WordWrap="True" />
+    </DockPanel>
+</Window>
