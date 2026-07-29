@@ -1,25 +1,44 @@
 using System.ComponentModel;
+using System.Globalization;
 using System.Text;
+using System.Text.Json;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
+using System.Windows.Threading;
+using Markdig;
 using Markquill.App.Models;
 using Markquill.App.Services;
+using Microsoft.Web.WebView2.Core;
 using Microsoft.Win32;
 
 namespace Markquill.App;
 
 public partial class MainWindow : Window
 {
+    public static readonly RoutedUICommand TogglePreviewCommand = new(
+        "Toggle Preview",
+        nameof(TogglePreviewCommand),
+        typeof(MainWindow));
+
     private const int RecentFilesMax = 5;
     private const string UntitledDocumentName = "Untitled.md";
+    private const int PreviewDebounceMilliseconds = 200;
 
     private readonly SettingsService _settingsService;
     private readonly AppSettings _settings;
+    private readonly DispatcherTimer _previewDebounceTimer;
+    private readonly MarkdownPipeline _markdownPipeline;
 
     private string? _currentFilePath;
     private bool _isDirty;
     private bool _isLoadingDocument;
+    private bool _isPreviewVisible = true;
+    private bool _webViewReady;
+    private bool _previewShellReady;
+    private DateTime _ignoreEditorScrollUntilUtc = DateTime.MinValue;
+    private DateTime _ignorePreviewScrollUntilUtc = DateTime.MinValue;
+    private GridLength _previewColumnWidth = new(1, GridUnitType.Star);
 
     public MainWindow()
     {
@@ -28,10 +47,24 @@ public partial class MainWindow : Window
         _settingsService = new SettingsService();
         _settings = _settingsService.Load();
 
+        _markdownPipeline = new MarkdownPipelineBuilder()
+            .UseAdvancedExtensions()
+            .Build();
+
+        _previewDebounceTimer = new DispatcherTimer
+        {
+            Interval = TimeSpan.FromMilliseconds(PreviewDebounceMilliseconds)
+        };
+        _previewDebounceTimer.Tick += PreviewDebounceTimer_Tick;
+
         Editor.TextChanged += Editor_TextChanged;
+        Editor.TextArea.TextView.ScrollOffsetChanged += EditorTextView_ScrollOffsetChanged;
 
         CreateNewDocument();
         RenderRecentFilesMenu();
+        UpdatePreviewVisibility();
+
+        _ = InitializePreviewAsync();
     }
 
     private void NewCommand_Executed(object sender, ExecutedRoutedEventArgs e)
@@ -54,6 +87,22 @@ public partial class MainWindow : Window
         SaveDocumentAs();
     }
 
+    private void TogglePreviewCommand_Executed(object sender, ExecutedRoutedEventArgs e)
+    {
+        _isPreviewVisible = !_isPreviewVisible;
+        UpdatePreviewVisibility();
+
+        if (_isPreviewVisible)
+        {
+            SchedulePreviewRender();
+            _ = SyncPreviewScrollToEditorAsync();
+            SetStatus("Preview shown");
+            return;
+        }
+
+        SetStatus("Preview hidden");
+    }
+
     private void ExitMenuItem_Click(object sender, RoutedEventArgs e)
     {
         Close();
@@ -64,6 +113,74 @@ public partial class MainWindow : Window
         if (!EnsureSafeToDiscardChanges())
         {
             e.Cancel = true;
+        }
+    }
+
+    private async Task InitializePreviewAsync()
+    {
+        try
+        {
+            await PreviewWebView.EnsureCoreWebView2Async();
+            _webViewReady = true;
+
+            PreviewWebView.NavigationCompleted += PreviewWebView_NavigationCompleted;
+            PreviewWebView.CoreWebView2.WebMessageReceived += CoreWebView2_WebMessageReceived;
+            PreviewWebView.NavigateToString(BuildPreviewShellHtml());
+        }
+        catch (Exception ex)
+        {
+            _isPreviewVisible = false;
+            UpdatePreviewVisibility();
+            SetStatus($"Preview unavailable: {ex.Message}");
+        }
+    }
+
+    private void PreviewWebView_NavigationCompleted(object? sender, CoreWebView2NavigationCompletedEventArgs e)
+    {
+        if (!e.IsSuccess)
+        {
+            SetStatus($"Preview failed to load (error: {e.WebErrorStatus})");
+            return;
+        }
+
+        _previewShellReady = true;
+        RenderPreviewNow();
+        _ = SyncPreviewScrollToEditorAsync();
+    }
+
+    private void CoreWebView2_WebMessageReceived(object? sender, CoreWebView2WebMessageReceivedEventArgs e)
+    {
+        if (DateTime.UtcNow < _ignorePreviewScrollUntilUtc)
+        {
+            return;
+        }
+
+        try
+        {
+            using var message = JsonDocument.Parse(e.WebMessageAsJson);
+            var root = message.RootElement;
+
+            if (root.ValueKind != JsonValueKind.Object)
+            {
+                return;
+            }
+
+            if (!root.TryGetProperty("type", out var typeProperty) ||
+                !string.Equals(typeProperty.GetString(), "previewScroll", StringComparison.Ordinal))
+            {
+                return;
+            }
+
+            if (!root.TryGetProperty("ratio", out var ratioProperty) || !ratioProperty.TryGetDouble(out var ratio))
+            {
+                return;
+            }
+
+            SyncEditorScrollToPreview(ratio);
+        }
+        catch
+        {
+            // Ignore malformed web messages.
         }
     }
 
@@ -201,6 +318,29 @@ public partial class MainWindow : Window
         {
             SetDirty(true);
         }
+
+        SchedulePreviewRender();
+    }
+
+    private void EditorTextView_ScrollOffsetChanged(object? sender, EventArgs e)
+    {
+        if (DateTime.UtcNow < _ignoreEditorScrollUntilUtc)
+        {
+            return;
+        }
+
+        if (!_isPreviewVisible)
+        {
+            return;
+        }
+
+        _ = SyncPreviewScrollToEditorAsync();
+    }
+
+    private void PreviewDebounceTimer_Tick(object? sender, EventArgs e)
+    {
+        _previewDebounceTimer.Stop();
+        RenderPreviewNow();
     }
 
     private void LoadText(string text)
@@ -215,6 +355,8 @@ public partial class MainWindow : Window
         {
             _isLoadingDocument = false;
         }
+
+        SchedulePreviewRender();
     }
 
     private void SetDirty(bool isDirty)
@@ -236,6 +378,283 @@ public partial class MainWindow : Window
     private void SetStatus(string status)
     {
         StatusTextBlock.Text = status;
+    }
+
+    private void SchedulePreviewRender()
+    {
+        if (!_isPreviewVisible || !_previewShellReady)
+        {
+            return;
+        }
+
+        _previewDebounceTimer.Stop();
+        _previewDebounceTimer.Start();
+    }
+
+    private async void RenderPreviewNow()
+    {
+        if (!_webViewReady || !_previewShellReady)
+        {
+            return;
+        }
+
+        var markdown = Editor.Text ?? string.Empty;
+        var html = Markdown.ToHtml(markdown, _markdownPipeline);
+        var serializedHtml = JsonSerializer.Serialize(html);
+
+        try
+        {
+            await PreviewWebView.ExecuteScriptAsync($"window.__markquill && window.__markquill.setContent({serializedHtml});");
+            await SyncPreviewScrollToEditorAsync();
+        }
+        catch
+        {
+            // Ignore rendering errors from transient WebView state.
+        }
+    }
+
+    private async Task SyncPreviewScrollToEditorAsync()
+    {
+        if (!_isPreviewVisible || !_previewShellReady)
+        {
+            return;
+        }
+
+        var ratio = GetEditorScrollRatio();
+        _ignorePreviewScrollUntilUtc = DateTime.UtcNow.AddMilliseconds(150);
+        var ratioLiteral = ratio.ToString("0.######", CultureInfo.InvariantCulture);
+
+        try
+        {
+            await PreviewWebView.ExecuteScriptAsync($"window.__markquill && window.__markquill.setScrollRatio({ratioLiteral});");
+        }
+        catch
+        {
+            // Ignore rendering errors from transient WebView state.
+        }
+    }
+
+    private double GetEditorScrollRatio()
+    {
+        var lineCount = Editor.Document?.LineCount ?? 0;
+        if (lineCount <= 1)
+        {
+            return 0;
+        }
+
+        var firstVisibleLine = Editor.TextArea.TextView.FirstVisibleLine;
+        firstVisibleLine = Math.Max(1, Math.Min(lineCount, firstVisibleLine));
+
+        return (firstVisibleLine - 1d) / (lineCount - 1d);
+    }
+
+    private void SyncEditorScrollToPreview(double ratio)
+    {
+        var document = Editor.Document;
+        if (document is null || document.LineCount <= 1)
+        {
+            return;
+        }
+
+        var clampedRatio = Math.Clamp(ratio, 0d, 1d);
+        var targetLine = (int)Math.Round(clampedRatio * (document.LineCount - 1)) + 1;
+
+        _ignoreEditorScrollUntilUtc = DateTime.UtcNow.AddMilliseconds(150);
+        Editor.ScrollToLine(targetLine);
+    }
+
+    private void UpdatePreviewVisibility()
+    {
+        if (_isPreviewVisible)
+        {
+            if (PreviewColumn.Width.Value == 0)
+            {
+                PreviewColumn.Width = _previewColumnWidth;
+            }
+
+            PreviewSplitterColumn.Width = new GridLength(6);
+            PreviewSplitter.Visibility = Visibility.Visible;
+            PreviewWebView.Visibility = Visibility.Visible;
+            return;
+        }
+
+        if (PreviewColumn.Width.Value > 0)
+        {
+            _previewColumnWidth = PreviewColumn.Width;
+        }
+
+        PreviewColumn.Width = new GridLength(0);
+        PreviewSplitterColumn.Width = new GridLength(0);
+        PreviewSplitter.Visibility = Visibility.Collapsed;
+        PreviewWebView.Visibility = Visibility.Collapsed;
+    }
+
+    private static string BuildPreviewShellHtml()
+    {
+        return """
+               <!doctype html>
+               <html lang="en">
+               <head>
+                 <meta charset="utf-8" />
+                 <meta name="viewport" content="width=device-width, initial-scale=1" />
+                 <style>
+                   :root {
+                     color-scheme: light dark;
+                     --bg-light: #ffffff;
+                     --fg-light: #1f2328;
+                     --bg-dark: #0d1117;
+                     --fg-dark: #e6edf3;
+                     --muted-light: #57606a;
+                     --muted-dark: #8b949e;
+                     --border-light: #d0d7de;
+                     --border-dark: #30363d;
+                     --code-light: #f6f8fa;
+                     --code-dark: #161b22;
+                     --link: #2f81f7;
+                   }
+
+                   body {
+                     margin: 0;
+                     padding: 20px 24px;
+                     line-height: 1.6;
+                     font-family: "Segoe UI", system-ui, -apple-system, sans-serif;
+                     background: var(--bg-light);
+                     color: var(--fg-light);
+                   }
+
+                   @media (prefers-color-scheme: dark) {
+                     body {
+                       background: var(--bg-dark);
+                       color: var(--fg-dark);
+                     }
+                   }
+
+                   #content {
+                     max-width: 980px;
+                     margin: 0 auto;
+                     overflow-wrap: anywhere;
+                   }
+
+                   #content:empty::before {
+                     content: "Live preview will appear here as you type.";
+                     color: var(--muted-light);
+                     font-style: italic;
+                   }
+
+                   @media (prefers-color-scheme: dark) {
+                     #content:empty::before {
+                       color: var(--muted-dark);
+                     }
+                   }
+
+                   pre,
+                   code {
+                     font-family: "Cascadia Code", "Consolas", ui-monospace, monospace;
+                   }
+
+                   pre {
+                     padding: 12px;
+                     border-radius: 8px;
+                     border: 1px solid var(--border-light);
+                     background: var(--code-light);
+                     overflow-x: auto;
+                   }
+
+                   code {
+                     background: color-mix(in srgb, var(--code-light) 85%, transparent);
+                     border-radius: 4px;
+                     padding: 0.1em 0.35em;
+                   }
+
+                   @media (prefers-color-scheme: dark) {
+                     pre {
+                       border-color: var(--border-dark);
+                       background: var(--code-dark);
+                     }
+
+                     code {
+                       background: color-mix(in srgb, var(--code-dark) 85%, transparent);
+                     }
+                   }
+
+                   table {
+                     border-collapse: collapse;
+                     width: 100%;
+                     margin: 1rem 0;
+                   }
+
+                   th,
+                   td {
+                     border: 1px solid var(--border-light);
+                     padding: 0.4rem 0.6rem;
+                     text-align: left;
+                   }
+
+                   @media (prefers-color-scheme: dark) {
+                     th,
+                     td {
+                       border-color: var(--border-dark);
+                     }
+                   }
+
+                   blockquote {
+                     margin: 1rem 0;
+                     padding-left: 1rem;
+                     border-left: 4px solid var(--border-light);
+                     color: var(--muted-light);
+                   }
+
+                   @media (prefers-color-scheme: dark) {
+                     blockquote {
+                       border-left-color: var(--border-dark);
+                       color: var(--muted-dark);
+                     }
+                   }
+
+                   a {
+                     color: var(--link);
+                   }
+                 </style>
+               </head>
+               <body>
+                 <article id="content"></article>
+
+                 <script>
+                   const root = document.documentElement;
+
+                   window.__markquill = {
+                     setContent(html) {
+                       const container = document.getElementById("content");
+                       container.innerHTML = html;
+                     },
+                     setScrollRatio(ratio) {
+                       const normalized = Math.min(Math.max(Number(ratio) || 0, 0), 1);
+                       const maxScroll = Math.max(root.scrollHeight - window.innerHeight, 0);
+                       window.scrollTo({ top: normalized * maxScroll, behavior: "auto" });
+                     }
+                   };
+
+                   let scrollRafPending = false;
+                   window.addEventListener("scroll", () => {
+                     if (scrollRafPending) {
+                       return;
+                     }
+
+                     scrollRafPending = true;
+                     window.requestAnimationFrame(() => {
+                       scrollRafPending = false;
+
+                       const maxScroll = Math.max(root.scrollHeight - window.innerHeight, 1);
+                       const ratio = Math.min(Math.max(window.scrollY / maxScroll, 0), 1);
+                       if (window.chrome && window.chrome.webview) {
+                         window.chrome.webview.postMessage({ type: "previewScroll", ratio });
+                       }
+                     });
+                   }, { passive: true });
+                 </script>
+               </body>
+               </html>
+               """;
     }
 
     private void TouchRecentFile(string path)

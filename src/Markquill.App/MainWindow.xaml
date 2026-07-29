@@ -4,6 +4,8 @@
         xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
         xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
         xmlns:avalonedit="http://icsharpcode.net/sharpdevelop/avalonedit"
+        xmlns:local="clr-namespace:Markquill.App"
+        xmlns:wv2="clr-namespace:Microsoft.Web.WebView2.Wpf;assembly=Microsoft.Web.WebView2.Wpf"
         mc:Ignorable="d"
         Title="markquill"
         Width="1100"
@@ -17,6 +19,7 @@
         <CommandBinding Command="Open" Executed="OpenCommand_Executed" />
         <CommandBinding Command="Save" Executed="SaveCommand_Executed" />
         <CommandBinding Command="SaveAs" Executed="SaveAsCommand_Executed" />
+        <CommandBinding Command="{x:Static local:MainWindow.TogglePreviewCommand}" Executed="TogglePreviewCommand_Executed" />
     </Window.CommandBindings>
 
     <Window.InputBindings>
@@ -24,6 +27,7 @@
         <KeyBinding Modifiers="Control" Key="O" Command="Open" />
         <KeyBinding Modifiers="Control" Key="S" Command="Save" />
         <KeyBinding Modifiers="Control+Shift" Key="S" Command="SaveAs" />
+        <KeyBinding Modifiers="Control" Key="P" Command="{x:Static local:MainWindow.TogglePreviewCommand}" />
     </Window.InputBindings>
 
     <DockPanel>
@@ -39,16 +43,42 @@
                 <Separator />
                 <MenuItem Header="E_xit" Click="ExitMenuItem_Click" />
             </MenuItem>
+            <MenuItem Header="_View">
+                <MenuItem Header="Toggle _Preview" Command="{x:Static local:MainWindow.TogglePreviewCommand}" InputGestureText="Ctrl+P" />
+            </MenuItem>
         </Menu>
 
         <StatusBar DockPanel.Dock="Bottom">
             <TextBlock x:Name="StatusTextBlock" Text="Ready" />
         </StatusBar>
 
-        <avalonedit:TextEditor x:Name="Editor"
-                               FontFamily="Consolas"
-                               FontSize="14"
-                               ShowLineNumbers="True"
-                               WordWrap="True" />
+        <Grid>
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition x:Name="EditorColumn" Width="*" />
+                <ColumnDefinition x:Name="PreviewSplitterColumn" Width="6" />
+                <ColumnDefinition x:Name="PreviewColumn" Width="*" />
+            </Grid.ColumnDefinitions>
+
+            <avalonedit:TextEditor x:Name="Editor"
+                                   Grid.Column="0"
+                                   FontFamily="Consolas"
+                                   FontSize="14"
+                                   ShowLineNumbers="True"
+                                   WordWrap="True"
+                                   VerticalScrollBarVisibility="Auto"
+                                   HorizontalScrollBarVisibility="Auto" />
+
+            <GridSplitter x:Name="PreviewSplitter"
+                          Grid.Column="1"
+                          Width="6"
+                          HorizontalAlignment="Center"
+                          VerticalAlignment="Stretch"
+                          Background="#22000000"
+                          ResizeDirection="Columns"
+                          ResizeBehavior="PreviousAndNext" />
+
+            <wv2:WebView2 x:Name="PreviewWebView"
+                          Grid.Column="2" />
+        </Grid>
     </DockPanel>
 </Window>
