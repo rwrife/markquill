@@ -1,0 +1,61 @@
+<Window x:Class="Markquill.App.SnippetSettingsWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Snippet Settings"
+        Width="760"
+        Height="520"
+        MinWidth="620"
+        MinHeight="420"
+        WindowStartupLocation="CenterOwner"
+        ResizeMode="CanResize">
+
+    <DockPanel Margin="14">
+        <StackPanel DockPanel.Dock="Top" Margin="0,0,0,10">
+            <TextBlock FontWeight="SemiBold" FontSize="15" Text="Custom snippets" />
+            <TextBlock Margin="0,4,0,0"
+                       Foreground="#555"
+                       Text="Built-ins are always available: /table, /frontmatter, /callout, /code" />
+            <TextBlock Margin="0,2,0,0"
+                       Foreground="#555"
+                       Text="Use $0 in content to place the caret after expansion." />
+        </StackPanel>
+
+        <DataGrid x:Name="SnippetsGrid"
+                  AutoGenerateColumns="False"
+                  CanUserAddRows="True"
+                  CanUserDeleteRows="True"
+                  SelectionUnit="FullRow"
+                  Margin="0,0,0,12">
+            <DataGrid.Columns>
+                <DataGridTextColumn Header="Name"
+                                    Width="190"
+                                    Binding="{Binding Name, UpdateSourceTrigger=PropertyChanged}" />
+
+                <DataGridTemplateColumn Header="Content" Width="*">
+                    <DataGridTemplateColumn.CellTemplate>
+                        <DataTemplate>
+                            <TextBlock Text="{Binding Content}" TextTrimming="CharacterEllipsis" />
+                        </DataTemplate>
+                    </DataGridTemplateColumn.CellTemplate>
+
+                    <DataGridTemplateColumn.CellEditingTemplate>
+                        <DataTemplate>
+                            <TextBox Text="{Binding Content, UpdateSourceTrigger=PropertyChanged}"
+                                     TextWrapping="Wrap"
+                                     AcceptsReturn="True"
+                                     MinHeight="90"
+                                     VerticalScrollBarVisibility="Auto" />
+                        </DataTemplate>
+                    </DataGridTemplateColumn.CellEditingTemplate>
+                </DataGridTemplateColumn>
+            </DataGrid.Columns>
+        </DataGrid>
+
+        <StackPanel DockPanel.Dock="Bottom"
+                    Orientation="Horizontal"
+                    HorizontalAlignment="Right">
+            <Button Content="Cancel" Width="90" Margin="0,0,8,0" Click="CancelButton_Click" />
+            <Button Content="Save" Width="90" IsDefault="True" Click="SaveButton_Click" />
+        </StackPanel>
+    </DockPanel>
+</Window>
