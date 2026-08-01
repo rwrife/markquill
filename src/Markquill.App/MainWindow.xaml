@@ -46,6 +46,9 @@
             <MenuItem Header="_View">
                 <MenuItem Header="Toggle _Preview" Command="{x:Static local:MainWindow.TogglePreviewCommand}" InputGestureText="Ctrl+P" />
             </MenuItem>
+            <MenuItem Header="_Tools">
+                <MenuItem Header="Snippet _Settings..." Click="SnippetSettingsMenuItem_Click" />
+            </MenuItem>
         </Menu>
 
         <StatusBar DockPanel.Dock="Bottom">
@@ -79,6 +82,35 @@
 
             <wv2:WebView2 x:Name="PreviewWebView"
                           Grid.Column="2" />
+
+            <Popup x:Name="SnippetPopup"
+                   Grid.Column="0"
+                   PlacementTarget="{Binding ElementName=Editor}"
+                   Placement="Relative"
+                   StaysOpen="False"
+                   AllowsTransparency="True"
+                   PopupAnimation="Fade"
+                   IsOpen="False">
+                <Border Background="#FF1F2937"
+                        BorderBrush="#FF4B5563"
+                        BorderThickness="1"
+                        CornerRadius="6"
+                        Padding="8"
+                        MinWidth="260"
+                        MaxWidth="360">
+                    <StackPanel>
+                        <TextBlock x:Name="SnippetPopupHintTextBlock"
+                                   Foreground="#FFD1D5DB"
+                                   FontSize="11"
+                                   Margin="0,0,0,6"
+                                   Text="Snippets" />
+                        <ListBox x:Name="SnippetListBox"
+                                 DisplayMemberPath="Name"
+                                 MaxHeight="220"
+                                 MouseDoubleClick="SnippetListBox_MouseDoubleClick" />
+                    </StackPanel>
+                </Border>
+            </Popup>
         </Grid>
     </DockPanel>
 </Window>

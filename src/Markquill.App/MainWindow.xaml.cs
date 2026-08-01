@@ -24,12 +24,15 @@ public partial class MainWindow : Window
     private const int RecentFilesMax = 5;
     private const string UntitledDocumentName = "Untitled.md";
     private const int PreviewDebounceMilliseconds = 200;
+    private const string SnippetCaretMarker = "$0";
 
     private readonly SettingsService _settingsService;
+    private readonly SnippetService _snippetService;
     private readonly AppSettings _settings;
     private readonly DispatcherTimer _previewDebounceTimer;
     private readonly MarkdownPipeline _markdownPipeline;
 
+    private IReadOnlyList<SnippetDefinition> _allSnippets = Array.Empty<SnippetDefinition>();
     private string? _currentFilePath;
     private bool _isDirty;
     private bool _isLoadingDocument;
@@ -45,7 +48,9 @@ public partial class MainWindow : Window
         InitializeComponent();
 
         _settingsService = new SettingsService();
+        _snippetService = new SnippetService();
         _settings = _settingsService.Load();
+        _allSnippets = _snippetService.LoadAllSnippets();
 
         _markdownPipeline = new MarkdownPipelineBuilder()
             .UseAdvancedExtensions()
@@ -59,6 +64,9 @@ public partial class MainWindow : Window
 
         Editor.TextChanged += Editor_TextChanged;
         Editor.TextArea.TextView.ScrollOffsetChanged += EditorTextView_ScrollOffsetChanged;
+        Editor.TextArea.TextEntered += EditorTextArea_TextEntered;
+        Editor.TextArea.PreviewKeyDown += EditorTextArea_PreviewKeyDown;
+        Editor.TextArea.Caret.PositionChanged += Caret_PositionChanged;
 
         CreateNewDocument();
         RenderRecentFilesMenu();
@@ -106,6 +114,31 @@ public partial class MainWindow : Window
     private void ExitMenuItem_Click(object sender, RoutedEventArgs e)
     {
         Close();
+    }
+
+    private void SnippetSettingsMenuItem_Click(object sender, RoutedEventArgs e)
+    {
+        var dialog = new SnippetSettingsWindow(_snippetService.LoadCustomSnippets())
+        {
+            Owner = this
+        };
+
+        if (dialog.ShowDialog() != true)
+        {
+            return;
+        }
+
+        _snippetService.SaveCustomSnippets(dialog.CustomSnippets);
+        ReloadSnippets();
+        SetStatus("Snippet settings saved");
+    }
+
+    private void SnippetListBox_MouseDoubleClick(object sender, MouseButtonEventArgs e)
+    {
+        if (TryExpandSnippetFromSelection())
+        {
+            e.Handled = true;
+        }
     }
 
     private void MainWindow_Closing(object? sender, CancelEventArgs e)
@@ -320,6 +353,53 @@ public partial class MainWindow : Window
         }
 
         SchedulePreviewRender();
+        UpdateSnippetPicker();
+    }
+
+    private void EditorTextArea_TextEntered(object? sender, TextCompositionEventArgs e)
+    {
+        UpdateSnippetPicker();
+    }
+
+    private void Caret_PositionChanged(object? sender, EventArgs e)
+    {
+        UpdateSnippetPicker();
+    }
+
+    private void EditorTextArea_PreviewKeyDown(object? sender, KeyEventArgs e)
+    {
+        if (e.Key == Key.Escape && SnippetPopup.IsOpen)
+        {
+            HideSnippetPicker();
+            e.Handled = true;
+            return;
+        }
+
+        if (SnippetPopup.IsOpen && (e.Key == Key.Down || e.Key == Key.Up))
+        {
+            if (SnippetListBox.Items.Count == 0)
+            {
+                return;
+            }
+
+            var delta = e.Key == Key.Down ? 1 : -1;
+            var currentIndex = Math.Max(SnippetListBox.SelectedIndex, 0);
+            var nextIndex = Math.Clamp(currentIndex + delta, 0, SnippetListBox.Items.Count - 1);
+            SnippetListBox.SelectedIndex = nextIndex;
+            SnippetListBox.ScrollIntoView(SnippetListBox.SelectedItem);
+            e.Handled = true;
+            return;
+        }
+
+        if (e.Key != Key.Tab && e.Key != Key.Enter)
+        {
+            return;
+        }
+
+        if (TryExpandSnippetFromSelection() || TryExpandSnippetFromExactMatch())
+        {
+            e.Handled = true;
+        }
     }
 
     private void EditorTextView_ScrollOffsetChanged(object? sender, EventArgs e)
@@ -357,6 +437,7 @@ public partial class MainWindow : Window
         }
 
         SchedulePreviewRender();
+        HideSnippetPicker();
     }
 
     private void SetDirty(bool isDirty)
@@ -378,6 +459,190 @@ public partial class MainWindow : Window
     private void SetStatus(string status)
     {
         StatusTextBlock.Text = status;
+    }
+
+    private void ReloadSnippets()
+    {
+        _allSnippets = _snippetService.LoadAllSnippets();
+        UpdateSnippetPicker();
+    }
+
+    private void UpdateSnippetPicker()
+    {
+        if (_allSnippets.Count == 0)
+        {
+            HideSnippetPicker();
+            return;
+        }
+
+        var slashQuery = TryGetActiveSlashQuery();
+        if (slashQuery is null)
+        {
+            HideSnippetPicker();
+            return;
+        }
+
+        var matches = _allSnippets
+            .Where(snippet => snippet.Name.Contains(slashQuery.Value.Query, StringComparison.OrdinalIgnoreCase))
+            .OrderBy(snippet => snippet.Name, StringComparer.OrdinalIgnoreCase)
+            .ToList();
+
+        if (matches.Count == 0)
+        {
+            HideSnippetPicker();
+            return;
+        }
+
+        SnippetListBox.ItemsSource = matches;
+        SnippetListBox.SelectedIndex = 0;
+        SnippetPopupHintTextBlock.Text = string.IsNullOrWhiteSpace(slashQuery.Value.Query)
+            ? "Choose a snippet"
+            : $"Snippets matching /{slashQuery.Value.Query}";
+
+        PlaceSnippetPopupNearCaret();
+        SnippetPopup.IsOpen = true;
+    }
+
+    private void HideSnippetPicker()
+    {
+        SnippetPopup.IsOpen = false;
+        SnippetListBox.ItemsSource = null;
+    }
+
+    private bool TryExpandSnippetFromSelection()
+    {
+        if (!SnippetPopup.IsOpen || SnippetListBox.SelectedItem is not SnippetDefinition selected)
+        {
+            return false;
+        }
+
+        return TryExpandSnippet(selected.Name);
+    }
+
+    private bool TryExpandSnippetFromExactMatch()
+    {
+        var slashQuery = TryGetActiveSlashQuery();
+        if (slashQuery is null)
+        {
+            return false;
+        }
+
+        var matched = _allSnippets.FirstOrDefault(snippet =>
+            string.Equals(snippet.Name, slashQuery.Value.Query, StringComparison.OrdinalIgnoreCase));
+
+        if (matched is null)
+        {
+            return false;
+        }
+
+        return TryExpandSnippet(matched.Name);
+    }
+
+    private bool TryExpandSnippet(string snippetName)
+    {
+        var slashQuery = TryGetActiveSlashQuery();
+        if (slashQuery is null)
+        {
+            return false;
+        }
+
+        var snippet = _allSnippets.FirstOrDefault(candidate =>
+            string.Equals(candidate.Name, snippetName, StringComparison.OrdinalIgnoreCase));
+
+        if (snippet is null)
+        {
+            return false;
+        }
+
+        var document = Editor.Document;
+        if (document is null)
+        {
+            return false;
+        }
+
+        var snippetText = snippet.Content ?? string.Empty;
+        var caretMarkerOffset = snippetText.IndexOf(SnippetCaretMarker, StringComparison.Ordinal);
+        if (caretMarkerOffset >= 0)
+        {
+            snippetText = snippetText.Replace(SnippetCaretMarker, string.Empty, StringComparison.Ordinal);
+        }
+
+        var startOffset = slashQuery.Value.StartOffset;
+        var length = Editor.CaretOffset - startOffset;
+        document.Replace(startOffset, length, snippetText);
+
+        Editor.CaretOffset = caretMarkerOffset >= 0
+            ? startOffset + caretMarkerOffset
+            : startOffset + snippetText.Length;
+
+        HideSnippetPicker();
+        SetStatus($"Expanded snippet /{snippet.Name}");
+        return true;
+    }
+
+    private (int StartOffset, string Query)? TryGetActiveSlashQuery()
+    {
+        var caretOffset = Editor.CaretOffset;
+        var text = Editor.Text;
+
+        if (string.IsNullOrEmpty(text) || caretOffset <= 0 || caretOffset > text.Length)
+        {
+            return null;
+        }
+
+        var tokenStart = caretOffset - 1;
+        while (tokenStart >= 0)
+        {
+            var ch = text[tokenStart];
+            if (char.IsWhiteSpace(ch))
+            {
+                break;
+            }
+
+            tokenStart--;
+        }
+
+        tokenStart++;
+
+        if (tokenStart >= text.Length || text[tokenStart] != '/')
+        {
+            return null;
+        }
+
+        var tokenLength = caretOffset - tokenStart;
+        if (tokenLength <= 1)
+        {
+            return (tokenStart, string.Empty);
+        }
+
+        var query = text.Substring(tokenStart + 1, tokenLength - 1);
+
+        if (query.Any(ch => char.IsWhiteSpace(ch) || ch == '/'))
+        {
+            return null;
+        }
+
+        return (tokenStart, query);
+    }
+
+    private void PlaceSnippetPopupNearCaret()
+    {
+        try
+        {
+            Editor.TextArea.TextView.EnsureVisualLines();
+            var caretRect = Editor.TextArea.Caret.CalculateCaretRectangle();
+            var caretPoint = Editor.TextArea.TextView.TranslatePoint(
+                new Point(caretRect.X, caretRect.Bottom),
+                Editor);
+
+            SnippetPopup.HorizontalOffset = Math.Max(caretPoint.X + 4, 0);
+            SnippetPopup.VerticalOffset = Math.Max(caretPoint.Y + 12, 0);
+        }
+        catch
+        {
+            SnippetPopup.HorizontalOffset = 16;
+            SnippetPopup.VerticalOffset = 40;
+        }
     }
 
     private void SchedulePreviewRender()
