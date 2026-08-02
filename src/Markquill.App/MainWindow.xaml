@@ -46,8 +46,14 @@
             <MenuItem Header="_View">
                 <MenuItem Header="Toggle _Preview" Command="{x:Static local:MainWindow.TogglePreviewCommand}" InputGestureText="Ctrl+P" />
             </MenuItem>
+            <MenuItem x:Name="AiMenuItem" Header="_AI" Visibility="Collapsed">
+                <MenuItem Header="_Tighten writing" Click="AiFeatureMenuItem_Click" />
+                <MenuItem Header="_Summarize selection" Click="AiFeatureMenuItem_Click" />
+                <MenuItem Header="Fix _grammar" Click="AiFeatureMenuItem_Click" />
+            </MenuItem>
             <MenuItem Header="_Tools">
                 <MenuItem Header="Snippet _Settings..." Click="SnippetSettingsMenuItem_Click" />
+                <MenuItem Header="Local _AI Settings..." Click="LocalAiSettingsMenuItem_Click" />
             </MenuItem>
         </Menu>
 
