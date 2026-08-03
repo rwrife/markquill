@@ -28,6 +28,7 @@ public partial class MainWindow : Window
 
     private readonly SettingsService _settingsService;
     private readonly SnippetService _snippetService;
+    private readonly ILocalAiClient _localAiClient;
     private readonly AppSettings _settings;
     private readonly DispatcherTimer _previewDebounceTimer;
     private readonly MarkdownPipeline _markdownPipeline;
@@ -49,6 +50,7 @@ public partial class MainWindow : Window
 
         _settingsService = new SettingsService();
         _snippetService = new SnippetService();
+        _localAiClient = new LocalAiClient();
         _settings = _settingsService.Load();
         _allSnippets = _snippetService.LoadAllSnippets();
 
@@ -71,8 +73,10 @@ public partial class MainWindow : Window
         CreateNewDocument();
         RenderRecentFilesMenu();
         UpdatePreviewVisibility();
+        ApplyLocalAiAvailability(false);
 
         _ = InitializePreviewAsync();
+        _ = InitializeLocalAiAvailabilityAsync();
     }
 
     private void NewCommand_Executed(object sender, ExecutedRoutedEventArgs e)
@@ -133,6 +137,34 @@ public partial class MainWindow : Window
         SetStatus("Snippet settings saved");
     }
 
+    private async void LocalAiSettingsMenuItem_Click(object sender, RoutedEventArgs e)
+    {
+        var dialog = new LocalAiSettingsWindow(_settings.LocalAi, _localAiClient)
+        {
+            Owner = this
+        };
+
+        if (dialog.ShowDialog() != true)
+        {
+            return;
+        }
+
+        _settings.LocalAi = dialog.UpdatedSettings;
+        _settingsService.Save(_settings);
+        SetStatus("Local AI settings saved");
+
+        await RefreshLocalAiAvailabilityAsync(showSuccessStatus: true);
+    }
+
+    private void AiFeatureMenuItem_Click(object sender, RoutedEventArgs e)
+    {
+        MessageBox.Show(this,
+            "AI assist actions will be added in issue #5.\n\nLocal AI connectivity is now configurable in Tools → Local AI Settings.",
+            "markquill",
+            MessageBoxButton.OK,
+            MessageBoxImage.Information);
+    }
+
     private void SnippetListBox_MouseDoubleClick(object sender, MouseButtonEventArgs e)
     {
         if (TryExpandSnippetFromSelection())
@@ -147,6 +179,35 @@ public partial class MainWindow : Window
         {
             e.Cancel = true;
         }
+    }
+
+    private async Task InitializeLocalAiAvailabilityAsync()
+    {
+        await RefreshLocalAiAvailabilityAsync(showSuccessStatus: false);
+    }
+
+    private async Task RefreshLocalAiAvailabilityAsync(bool showSuccessStatus)
+    {
+        var probeResult = await _localAiClient.ProbeAsync(_settings.LocalAi);
+        ApplyLocalAiAvailability(probeResult.IsSuccess);
+
+        if (probeResult.IsSuccess)
+        {
+            if (showSuccessStatus)
+            {
+                SetStatus(probeResult.Message);
+            }
+
+            return;
+        }
+
+        SetStatus($"Local AI unavailable: {probeResult.Message}");
+    }
+
+    private void ApplyLocalAiAvailability(bool isAvailable)
+    {
+        AiMenuItem.Visibility = isAvailable ? Visibility.Visible : Visibility.Collapsed;
+        AiMenuItem.IsEnabled = isAvailable;
     }
 
     private async Task InitializePreviewAsync()

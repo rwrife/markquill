@@ -1,0 +1,77 @@
+<Window x:Class="Markquill.App.LocalAiSettingsWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Local AI Settings"
+        Width="620"
+        Height="360"
+        MinWidth="560"
+        MinHeight="320"
+        WindowStartupLocation="CenterOwner"
+        ResizeMode="CanResize">
+
+    <Grid Margin="14">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+            <RowDefinition Height="Auto" />
+        </Grid.RowDefinitions>
+        <Grid.ColumnDefinitions>
+            <ColumnDefinition Width="180" />
+            <ColumnDefinition Width="*" />
+        </Grid.ColumnDefinitions>
+
+        <TextBlock Grid.Row="0" Grid.Column="0" Margin="0,0,12,10" VerticalAlignment="Center" Text="Endpoint type" />
+        <ComboBox x:Name="EndpointTypeComboBox"
+                  Grid.Row="0"
+                  Grid.Column="1"
+                  Margin="0,0,0,10"
+                  DisplayMemberPath="Label"
+                  SelectedValuePath="Type" />
+
+        <TextBlock Grid.Row="1" Grid.Column="0" Margin="0,0,12,10" VerticalAlignment="Center" Text="Endpoint URL" />
+        <TextBox x:Name="EndpointUrlTextBox"
+                 Grid.Row="1"
+                 Grid.Column="1"
+                 Margin="0,0,0,10" />
+
+        <TextBlock Grid.Row="2" Grid.Column="0" Margin="0,0,12,10" VerticalAlignment="Center" Text="Model name" />
+        <TextBox x:Name="ModelNameTextBox"
+                 Grid.Row="2"
+                 Grid.Column="1"
+                 Margin="0,0,0,10" />
+
+        <TextBlock Grid.Row="3"
+                   Grid.Column="1"
+                   Margin="0,0,0,14"
+                   TextWrapping="Wrap"
+                   Foreground="#555"
+                   Text="Suggested small local models: qwen2.5:0.5b, llama3.2:1b, or MiniCPM-family." />
+
+        <StackPanel Grid.Row="4"
+                    Grid.ColumnSpan="2"
+                    Orientation="Vertical"
+                    Margin="0,0,0,12">
+            <Button x:Name="TestConnectionButton"
+                    Content="Test connection"
+                    Width="140"
+                    HorizontalAlignment="Left"
+                    Click="TestConnectionButton_Click" />
+            <TextBlock x:Name="ConnectionStatusTextBlock"
+                       Margin="0,10,0,0"
+                       TextWrapping="Wrap"
+                       Foreground="#333"
+                       Text="" />
+        </StackPanel>
+
+        <StackPanel Grid.Row="5"
+                    Grid.ColumnSpan="2"
+                    Orientation="Horizontal"
+                    HorizontalAlignment="Right">
+            <Button Content="Cancel" Width="90" Margin="0,0,8,0" Click="CancelButton_Click" />
+            <Button Content="Save" Width="90" IsDefault="True" Click="SaveButton_Click" />
+        </StackPanel>
+    </Grid>
+</Window>
