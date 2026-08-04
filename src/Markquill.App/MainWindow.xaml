@@ -20,6 +20,10 @@
         <CommandBinding Command="Save" Executed="SaveCommand_Executed" />
         <CommandBinding Command="SaveAs" Executed="SaveAsCommand_Executed" />
         <CommandBinding Command="{x:Static local:MainWindow.TogglePreviewCommand}" Executed="TogglePreviewCommand_Executed" />
+        <CommandBinding Command="{x:Static local:MainWindow.AiTightenCommand}" Executed="AiAssistCommand_Executed" CanExecute="AiAssistCommand_CanExecute" />
+        <CommandBinding Command="{x:Static local:MainWindow.AiSummarizeCommand}" Executed="AiAssistCommand_Executed" CanExecute="AiAssistCommand_CanExecute" />
+        <CommandBinding Command="{x:Static local:MainWindow.AiSuggestHeadingCommand}" Executed="AiAssistCommand_Executed" CanExecute="AiAssistCommand_CanExecute" />
+        <CommandBinding Command="{x:Static local:MainWindow.AiFixGrammarCommand}" Executed="AiAssistCommand_Executed" CanExecute="AiAssistCommand_CanExecute" />
     </Window.CommandBindings>
 
     <Window.InputBindings>
@@ -28,6 +32,10 @@
         <KeyBinding Modifiers="Control" Key="S" Command="Save" />
         <KeyBinding Modifiers="Control+Shift" Key="S" Command="SaveAs" />
         <KeyBinding Modifiers="Control" Key="P" Command="{x:Static local:MainWindow.TogglePreviewCommand}" />
+        <KeyBinding Modifiers="Control+Shift" Key="A" Command="{x:Static local:MainWindow.AiTightenCommand}" />
+        <KeyBinding Modifiers="Control+Shift" Key="M" Command="{x:Static local:MainWindow.AiSummarizeCommand}" />
+        <KeyBinding Modifiers="Control+Shift" Key="H" Command="{x:Static local:MainWindow.AiSuggestHeadingCommand}" />
+        <KeyBinding Modifiers="Control+Shift" Key="G" Command="{x:Static local:MainWindow.AiFixGrammarCommand}" />
     </Window.InputBindings>
 
     <DockPanel>
@@ -47,9 +55,10 @@
                 <MenuItem Header="Toggle _Preview" Command="{x:Static local:MainWindow.TogglePreviewCommand}" InputGestureText="Ctrl+P" />
             </MenuItem>
             <MenuItem x:Name="AiMenuItem" Header="_AI" Visibility="Collapsed">
-                <MenuItem Header="_Tighten writing" Click="AiFeatureMenuItem_Click" />
-                <MenuItem Header="_Summarize selection" Click="AiFeatureMenuItem_Click" />
-                <MenuItem Header="Fix _grammar" Click="AiFeatureMenuItem_Click" />
+                <MenuItem Header="_Tighten writing" Command="{x:Static local:MainWindow.AiTightenCommand}" InputGestureText="Ctrl+Shift+A" />
+                <MenuItem Header="_Summarize selection" Command="{x:Static local:MainWindow.AiSummarizeCommand}" InputGestureText="Ctrl+Shift+M" />
+                <MenuItem Header="_Suggest heading" Command="{x:Static local:MainWindow.AiSuggestHeadingCommand}" InputGestureText="Ctrl+Shift+H" />
+                <MenuItem Header="Fix _grammar" Command="{x:Static local:MainWindow.AiFixGrammarCommand}" InputGestureText="Ctrl+Shift+G" />
             </MenuItem>
             <MenuItem Header="_Tools">
                 <MenuItem Header="Snippet _Settings..." Click="SnippetSettingsMenuItem_Click" />
