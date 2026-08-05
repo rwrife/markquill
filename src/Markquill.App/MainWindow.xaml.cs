@@ -21,6 +21,26 @@ public partial class MainWindow : Window
         nameof(TogglePreviewCommand),
         typeof(MainWindow));
 
+    public static readonly RoutedUICommand AiTightenCommand = new(
+        "Tighten Writing",
+        nameof(AiTightenCommand),
+        typeof(MainWindow));
+
+    public static readonly RoutedUICommand AiSummarizeCommand = new(
+        "Summarize Selection",
+        nameof(AiSummarizeCommand),
+        typeof(MainWindow));
+
+    public static readonly RoutedUICommand AiSuggestHeadingCommand = new(
+        "Suggest Heading",
+        nameof(AiSuggestHeadingCommand),
+        typeof(MainWindow));
+
+    public static readonly RoutedUICommand AiFixGrammarCommand = new(
+        "Fix Grammar",
+        nameof(AiFixGrammarCommand),
+        typeof(MainWindow));
+
     private const int RecentFilesMax = 5;
     private const string UntitledDocumentName = "Untitled.md";
     private const int PreviewDebounceMilliseconds = 200;
@@ -43,6 +63,8 @@ public partial class MainWindow : Window
     private DateTime _ignoreEditorScrollUntilUtc = DateTime.MinValue;
     private DateTime _ignorePreviewScrollUntilUtc = DateTime.MinValue;
     private GridLength _previewColumnWidth = new(1, GridUnitType.Star);
+    private bool _isLocalAiAvailable;
+    private bool _isAiAssistInProgress;
 
     public MainWindow()
     {
@@ -156,14 +178,164 @@ public partial class MainWindow : Window
         await RefreshLocalAiAvailabilityAsync(showSuccessStatus: true);
     }
 
-    private void AiFeatureMenuItem_Click(object sender, RoutedEventArgs e)
+    private void AiAssistCommand_CanExecute(object sender, CanExecuteRoutedEventArgs e)
     {
-        MessageBox.Show(this,
-            "AI assist actions will be added in issue #5.\n\nLocal AI connectivity is now configurable in Tools → Local AI Settings.",
-            "markquill",
-            MessageBoxButton.OK,
-            MessageBoxImage.Information);
+        e.CanExecute = _isLocalAiAvailable &&
+                       !_isAiAssistInProgress &&
+                       Editor.SelectionLength > 0;
+        e.Handled = true;
     }
+
+    private async void AiAssistCommand_Executed(object sender, ExecutedRoutedEventArgs e)
+    {
+        if (!TryResolveAiAssistCommand(e.Command, out var action))
+        {
+            return;
+        }
+
+        var selectionStart = Editor.SelectionStart;
+        var selectionLength = Editor.SelectionLength;
+        if (selectionLength <= 0)
+        {
+            SetStatus($"{action.DisplayName}: select text first.");
+            return;
+        }
+
+        var selectedText = Editor.SelectedText;
+        if (string.IsNullOrWhiteSpace(selectedText))
+        {
+            SetStatus($"{action.DisplayName}: selection is empty.");
+            return;
+        }
+
+        _isAiAssistInProgress = true;
+        CommandManager.InvalidateRequerySuggested();
+        SetStatus($"{action.DisplayName}: generating suggestion...");
+
+        try
+        {
+            var timeoutSeconds = Math.Clamp(_settings.LocalAi.RequestTimeoutSeconds, 2, 60);
+            using var timeoutCts = new CancellationTokenSource(TimeSpan.FromSeconds(timeoutSeconds));
+
+            var prompt = BuildAiAssistPrompt(action, selectedText);
+            var generatedText = await _localAiClient.GenerateAsync(_settings.LocalAi, prompt, timeoutCts.Token);
+
+            if (string.IsNullOrWhiteSpace(generatedText))
+            {
+                SetStatus($"{action.DisplayName}: model returned an empty response.");
+                return;
+            }
+
+            var suggestion = generatedText.TrimEnd();
+
+            var previewDialog = new AiAssistPreviewWindow(action.DisplayName, selectedText, suggestion)
+            {
+                Owner = this
+            };
+
+            if (previewDialog.ShowDialog() != true)
+            {
+                SetStatus($"{action.DisplayName}: canceled.");
+                return;
+            }
+
+            if (!TryReplaceSelection(selectionStart, selectionLength, previewDialog.AcceptedText))
+            {
+                SetStatus($"{action.DisplayName}: selection changed before apply. Please retry.");
+                return;
+            }
+
+            SetStatus($"{action.DisplayName}: applied.");
+        }
+        catch (OperationCanceledException)
+        {
+            SetStatus($"{action.DisplayName} timed out. Try a shorter selection or check Local AI settings.");
+        }
+        catch (Exception ex)
+        {
+            SetStatus($"{action.DisplayName} failed: {ex.Message}");
+        }
+        finally
+        {
+            _isAiAssistInProgress = false;
+            CommandManager.InvalidateRequerySuggested();
+        }
+    }
+
+    private static bool TryResolveAiAssistCommand(ICommand command, out AiAssistAction action)
+    {
+        if (ReferenceEquals(command, AiTightenCommand))
+        {
+            action = new AiAssistAction(
+                "Tighten writing",
+                "Rewrite the selected text to be clearer and more concise while preserving meaning and tone.",
+                "Return only the rewritten text. Do not include explanations.");
+            return true;
+        }
+
+        if (ReferenceEquals(command, AiSummarizeCommand))
+        {
+            action = new AiAssistAction(
+                "Summarize selection",
+                "Summarize the selected text into a short TL;DR paragraph.",
+                "Return only the summary text. Do not include explanations.");
+            return true;
+        }
+
+        if (ReferenceEquals(command, AiSuggestHeadingCommand))
+        {
+            action = new AiAssistAction(
+                "Suggest heading",
+                "Write one concise heading that best matches the selected text.",
+                "Return exactly one Markdown heading line starting with '# '.");
+            return true;
+        }
+
+        if (ReferenceEquals(command, AiFixGrammarCommand))
+        {
+            action = new AiAssistAction(
+                "Fix grammar",
+                "Correct grammar, spelling, and punctuation while preserving wording and intent.",
+                "Return only the corrected text. Do not include explanations.");
+            return true;
+        }
+
+        action = default!;
+        return false;
+    }
+
+    private static string BuildAiAssistPrompt(AiAssistAction action, string selectedText)
+    {
+        return $"""
+               Instruction: {action.Instruction}
+               {action.OutputConstraint}
+
+               Selected text:
+               <<<
+               {selectedText}
+               >>>
+               """;
+    }
+
+    private bool TryReplaceSelection(int expectedSelectionStart, int expectedSelectionLength, string replacementText)
+    {
+        if (Editor.SelectionStart != expectedSelectionStart || Editor.SelectionLength != expectedSelectionLength)
+        {
+            return false;
+        }
+
+        var document = Editor.Document;
+        if (document is null)
+        {
+            return false;
+        }
+
+        document.Replace(expectedSelectionStart, expectedSelectionLength, replacementText);
+        Editor.Select(expectedSelectionStart, replacementText.Length);
+        return true;
+    }
+
+    private sealed record AiAssistAction(string DisplayName, string Instruction, string OutputConstraint);
 
     private void SnippetListBox_MouseDoubleClick(object sender, MouseButtonEventArgs e)
     {
@@ -206,8 +378,10 @@ public partial class MainWindow : Window
 
     private void ApplyLocalAiAvailability(bool isAvailable)
     {
+        _isLocalAiAvailable = isAvailable;
         AiMenuItem.Visibility = isAvailable ? Visibility.Visible : Visibility.Collapsed;
         AiMenuItem.IsEnabled = isAvailable;
+        CommandManager.InvalidateRequerySuggested();
     }
 
     private async Task InitializePreviewAsync()
