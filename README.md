@@ -59,6 +59,39 @@ Assist actions (all opt-in, all local):
 
 If no local model is detected, these actions are simply hidden — the editor stays 100% functional.
 
+## Windows packaging (M5)
+
+This repo now includes first-class Windows packaging assets for a **portable build** and an **Inno Setup installer**.
+
+### Build portable + installer artifacts
+
+From a Windows PowerShell prompt:
+
+```powershell
+pwsh ./scripts/package-windows.ps1 -Version 0.5.0
+```
+
+What this does:
+
+1. Runs `dotnet publish` as a **self-contained win-x64 build** (no .NET runtime install required).
+2. Produces a portable zip at `artifacts/portable/markquill-<version>-win-x64-portable.zip`.
+3. Builds an installer with `packaging/markquill.iss` when Inno Setup (`iscc`) is installed.
+
+If Inno Setup is not installed yet, you can still produce the portable zip with:
+
+```powershell
+pwsh ./scripts/package-windows.ps1 -Version 0.5.0 -SkipInstaller
+```
+
+### Installer behavior
+
+The Inno Setup installer:
+
+- installs to `Program Files\\markquill`,
+- creates a Start Menu entry,
+- optionally creates a desktop shortcut,
+- includes the default uninstaller.
+
 ## Current status / milestones
 
 🚧 **Bootstrapping.** Docs and backlog are being set up. See `PLAN.md` for scope and milestones.
