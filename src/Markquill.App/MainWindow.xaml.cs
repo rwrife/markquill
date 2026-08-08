@@ -1,5 +1,6 @@
 using System.ComponentModel;
 using System.Globalization;
+using System.IO;
 using System.Text;
 using System.Text.Json;
 using System.Windows;
@@ -942,7 +943,9 @@ public partial class MainWindow : Window
             return 0;
         }
 
-        var firstVisibleLine = Editor.TextArea.TextView.FirstVisibleLine;
+        var textView = Editor.TextArea.TextView;
+        var firstVisibleDocumentLine = textView.GetDocumentLineByVisualTop(textView.ScrollOffset.Y);
+        var firstVisibleLine = firstVisibleDocumentLine?.LineNumber ?? 1;
         firstVisibleLine = Math.Max(1, Math.Min(lineCount, firstVisibleLine));
 
         return (firstVisibleLine - 1d) / (lineCount - 1d);
