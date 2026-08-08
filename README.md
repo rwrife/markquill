@@ -1,5 +1,7 @@
 # markquill
 
+[![Windows CI](https://github.com/rwrife/markquill/actions/workflows/windows-ci-release.yml/badge.svg)](https://github.com/rwrife/markquill/actions/workflows/windows-ci-release.yml)
+
 > Distraction-free Windows markdown authoring suite — live preview, snippets, and optional local-AI writing assist. Offline & privacy-first.
 
 ## Overview
@@ -81,6 +83,23 @@ If Inno Setup is not installed yet, you can still produce the portable zip with:
 
 ```powershell
 pwsh ./scripts/package-windows.ps1 -Version 0.5.0 -SkipInstaller
+```
+
+### Automated CI + tagged releases
+
+The `windows-ci-release` workflow (`.github/workflows/windows-ci-release.yml`) provides:
+
+- PR validation on `windows-latest` (`dotnet restore` + `dotnet build`, and `dotnet test` when test projects exist).
+- Tag-triggered release packaging for tags matching `v*`.
+- Automatic GitHub Release publication with generated release notes and attached artifacts:
+  - `markquill-setup-<version>.exe`
+  - `markquill-<version>-win-x64-portable.zip`
+
+To publish a new release:
+
+```bash
+git tag v0.5.0
+git push origin v0.5.0
 ```
 
 ### Installer behavior
