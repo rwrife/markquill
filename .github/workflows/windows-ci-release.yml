@@ -1,0 +1,115 @@
+name: windows-ci-release
+
+on:
+  pull_request:
+    branches:
+      - main
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+jobs:
+  pr-build:
+    if: github.event_name == 'pull_request'
+    runs-on: windows-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup .NET 8
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 8.0.x
+
+      - name: Restore
+        run: dotnet restore Markquill.sln
+
+      - name: Build
+        run: dotnet build Markquill.sln --configuration Release --no-restore
+
+      - name: Detect test projects
+        id: detect_tests
+        shell: pwsh
+        run: |
+          $testProjects = Get-ChildItem -Path . -Recurse -Filter *.csproj |
+            Where-Object { $_.Name -match 'Test|Tests' }
+          if ($testProjects.Count -gt 0) {
+            "has_tests=true" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
+          }
+          else {
+            "has_tests=false" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
+          }
+
+      - name: Test
+        if: steps.detect_tests.outputs.has_tests == 'true'
+        run: dotnet test Markquill.sln --configuration Release --no-build --verbosity normal
+
+      - name: No tests found
+        if: steps.detect_tests.outputs.has_tests != 'true'
+        shell: pwsh
+        run: Write-Host "No test projects detected; skipping dotnet test."
+
+  release:
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    runs-on: windows-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup .NET 8
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 8.0.x
+
+      - name: Install Inno Setup
+        shell: pwsh
+        run: choco install innosetup --no-progress -y
+
+      - name: Derive version from tag
+        id: version
+        shell: pwsh
+        run: |
+          $tag = "${{ github.ref_name }}"
+          $version = $tag -replace '^v', ''
+          if ([string]::IsNullOrWhiteSpace($version)) {
+            throw "Could not derive version from tag '$tag'."
+          }
+          "tag=$tag" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
+          "version=$version" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
+
+      - name: Package windows artifacts
+        shell: pwsh
+        run: |
+          ./scripts/package-windows.ps1 -Version "${{ steps.version.outputs.version }}"
+
+      - name: Validate package outputs
+        id: artifacts
+        shell: pwsh
+        run: |
+          $version = "${{ steps.version.outputs.version }}"
+          $installer = "artifacts/installer/markquill-setup-$version.exe"
+          $portable = "artifacts/portable/markquill-$version-win-x64-portable.zip"
+
+          if (-not (Test-Path $installer)) {
+            throw "Installer artifact not found: $installer"
+          }
+          if (-not (Test-Path $portable)) {
+            throw "Portable artifact not found: $portable"
+          }
+
+          "installer=$installer" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
+          "portable=$portable" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
+
+      - name: Create GitHub release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.version.outputs.tag }}
+          generate_release_notes: true
+          files: |
+            ${{ steps.artifacts.outputs.installer }}
+            ${{ steps.artifacts.outputs.portable }}
